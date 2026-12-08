@@ -2,3 +2,4 @@ node_modules
 dist
 3d/build
 .snap
+__pycache__
