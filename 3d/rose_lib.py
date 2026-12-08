@@ -204,17 +204,33 @@ def solid_material(name, col, rough=0.6, sss=0.0, metal=0.0):
     return m
 
 
-def garden_rose(n_petals=17, scale=1.0, seed=1, nu_range=(3, 7), nv_range=(3, 5), openness=1.0, sepal=True):
-    """Hồng vườn cho cánh đồng: bông nở rộng hơn cao, nhìn từ trên thấy vòng xoắn.
+STAGES = {
+    # dáng: (số cánh, độ mở, số cánh nhỏ cuộn ở tâm, hệ số kích thước)
+    'bud':  (9, 0.12, 3, 0.62),   # nụ: cánh ôm kín thành búp nhọn, đài xanh lộ rõ
+    'half': (13, 0.5, 5, 0.82),   # hé: tầng ngoài vừa bung, giữa còn cuộn chặt
+    'open': (17, 1.0, 6, 1.0),    # nở: dáng hồng vườn
+    'full': (19, 1.32, 6, 1.08),  # nở bung: tầng ngoài ngả ra sau, tâm lộ khe tối
+}
 
-    Khác rose_head (dáng chén cao, dễ nhìn ra tulip từ xa):
-      - cánh ngoài mở gần nằm ngang, cánh giữa khum thành chén nông, 3–4 cánh trong cùng quấn thành nụ xoắn
-      - mép cánh tròn (nửa elip) và cuộn ra ngoài ở 25 % trên cùng, không gợn sóng → viền không răng cưa
-      - lưới thay đổi theo cánh: cánh trong nhỏ dùng lưới thưa, cánh ngoài rộng dùng lưới dày hơn,
-        nên tổng vẫn ~600 tam giác mà viền ngoài (thứ nhìn thấy từ xa) vẫn tròn
-      - đài hoa 5 lá xanh nhọn dưới đáy (uv1.y = −1: shader tô xanh)
-    Trả về (V, F, U0, U1); trục +Z, đáy bông ở z = 0, bông rộng ~1,1 × scale.
+
+def garden_rose(n_petals=17, scale=1.0, seed=1, nu_range=(3, 7), nv_range=(3, 5), openness=1.0, sepal=True,
+                stage=None, center=6, irregular=True):
+    """Hồng vườn cho cánh đồng: nở rộng, nhìn từ trên thấy vòng xoắn.
+
+    - cánh ngoài mở, tầng giữa khum thành chén nông, tâm có `center` cánh nhỏ cuộn chặt thành nụ xoắn
+      (uv1.y gần 0 → shader tô đậm: khe tối giữa các cánh)
+    - mỗi cánh lệch dáng: dài/rộng/độ ngả khác nhau, xoắn nhẹ dọc cánh, một bên dài hơn bên kia,
+      mép gợn nhẹ → không còn cảm giác giấy cắt đều nhau
+    - mép cánh tròn, cuộn ra ở 25 % trên cùng; lưới dày dần về đầu cánh
+    - lưới thay đổi theo cánh: cánh trong thưa, cánh ngoài dày (viền nhìn từ xa mới tròn)
+    - đài 5 lá nhọn (uv1.y = −1); với dáng nụ đài dài và ôm sát búp
+    stage: 'bud' | 'half' | 'open' | 'full' — ghi đè số cánh, độ mở, số cánh tâm và cỡ.
+    Trả về (V, F, U0, U1); trục +Z, đáy bông ở z = 0.
     """
+    size = 1.0
+    if stage:
+        n_petals, openness, center, size = STAGES[stage]
+    scale *= size
     rnd = random.Random(seed)
     V, F, U0, U1 = [], [], [], []
 
@@ -231,47 +247,123 @@ def garden_rose(n_petals=17, scale=1.0, seed=1, nu_range=(3, 7), nv_range=(3, 5)
                 a = base + j * (nu + 1) + k
                 F.append((a, a + 1, a + nu + 2, a + nu + 1))
 
+    J = (lambda a, b: rnd.uniform(a, b)) if irregular else (lambda a, b: (a + b) / 2)
+    # tâm hoa: cánh nhỏ cuộn chặt, xếp xoắn ốc, mỗi cánh ôm gần trọn vòng
+    for i in range(center):
+        t = i / max(1, center - 1)
+        a0 = i * GOLD * 1.3 + J(-.2, .2)
+        h = (0.16 + 0.12 * t) * J(.9, 1.1)
+        span = 2.6 - 0.6 * t
+        r0 = 0.004 + 0.035 * t
+        z0 = 0.13 + 0.03 * (1 - t) + 0.05 * (1 - openness) * 0
+        lean = (-0.28 + 0.2 * t) * (0.6 + 0.4 * min(openness, 1.0))
+        ph = rnd.random()
+
+        def tiny(u, v, h=h, span=span, r0=r0, z0=z0, lean=lean, a0=a0):
+            w = 0.5 + 0.5 * math.sin(math.pi * min(1.0, v * 1.4))
+            th = a0 + u * span * w + 0.5 * v              # xoắn dọc cánh → vòng xoắn ở tâm
+            r = max(0.003, r0 + h * v * math.sin(lean) + 0.02 * v * (u * 2) ** 2)
+            return (r * math.cos(th), r * math.sin(th), z0 + h * v * math.cos(lean))
+        grid(3, 2, tiny, ph, 0.02 * t)
+
     for i in range(n_petals):
-        t = i / (n_petals - 1)                         # 0 nụ giữa → 1 cánh ngoài cùng
-        a0 = i * GOLD + rnd.uniform(-.1, .1)
-        h = (0.3 + 0.32 * t ** 0.7) * rnd.uniform(.93, 1.07)        # chiều dài cánh
-        span = (1.9 - 0.5 * t + 0.9 * t ** 2) * rnd.uniform(.9, 1.1)  # góc ôm quanh trục
-        r0 = 0.015 + 0.2 * t ** 1.15
-        z0 = 0.06 + 0.06 * (1 - t)                      # nụ giữa nhô cao hơn
-        tilt0 = (-0.15 + 1.05 * t ** 2.2) * openness    # tầng giữa đứng thành chén, chỉ tầng ngoài mở rộng
-        flare = (0.25 + 0.5 * t ** 2) * openness
-        roll = 0.08 + 0.22 * t ** 1.5
+        t = i / (n_petals - 1)                         # 0 trong → 1 cánh ngoài cùng
+        a0 = i * GOLD + J(-.14, .14)
+        h = (0.3 + 0.32 * t ** 0.7) * J(.88, 1.12)       # chiều dài cánh
+        span = (1.9 - 0.5 * t + 0.9 * t ** 2) * J(.85, 1.15)
+        r0 = 0.03 + 0.2 * t ** 1.15
+        z0 = 0.06 + 0.06 * (1 - t)
+        tilt0 = min((-0.15 + 1.05 * t ** 2.2) * openness, 1.2) + J(-.08, .08)
+        flare = (0.25 + 0.5 * t ** 2) * min(openness, 1.0) + 0.25 * t ** 3 * max(0.0, openness - 1.0)   # nở bung: tầng ngoài ngả thêm chút
+        TILT_MAX = 1.62 if openness > 1.0 else 1.5
+        if openness < 0.3:                             # nụ: cánh ôm sát, ngả vào trong
+            tilt0 = -0.22 + 0.25 * t ** 2 + J(-.04, .04); flare = 0.1 + 0.12 * t
+            h *= 1.15; r0 *= 0.55
+        roll = (0.08 + 0.22 * t ** 1.5) * min(1.0, openness + 0.2) * J(.7, 1.3)
+        twist = J(-.25, .25) * t                       # cánh xoắn nhẹ quanh gân giữa
+        asym = J(-.18, .18)                            # một bên cánh dài hơn
+        wav = J(0.0, 0.03) * t                         # mép gợn
         ph = rnd.random()
         nu = round(nu_range[0] + (nu_range[1] - nu_range[0]) * t)
         nv = round(nv_range[0] + (nv_range[1] - nv_range[0]) * t)
 
-        def petal(u, v, h=h, span=span, r0=r0, z0=z0, tilt0=tilt0, flare=flare, roll=roll, a0=a0):
-            # dáng cánh: gốc hẹp, rộng nhất ở ~60 %, đầu tròn
-            w = 0.3 + 0.7 * math.sin(math.pi * 0.5 * min(1.0, v / 0.6)) ** 0.8
-            if v > 0.6:
-                w *= math.sqrt(max(0.0, 1 - ((v - 0.6) / 0.42) ** 2)) * 0.85 + 0.15
-            tilt = tilt0 + flare * v * v
-            ra = r0 + h * v * math.sin(tilt)
-            z = z0 + h * v * math.cos(tilt)
+        def petal(u, v, h=h, span=span, r0=r0, z0=z0, tilt0=tilt0, flare=flare, roll=roll, a0=a0, twist=twist, asym=asym, wav=wav, ph=ph):
+            vv = v * (1 + asym * u * 2 * 0.5)
+            w = 0.3 + 0.7 * math.sin(math.pi * 0.5 * min(1.0, vv / 0.6)) ** 0.8
+            if vv > 0.6:
+                w *= math.sqrt(max(0.0, 1 - ((vv - 0.6) / 0.42) ** 2)) * 0.85 + 0.15
+            tilt = min(tilt0 + flare * vv * vv + twist * u * 2 * vv, TILT_MAX)   # cánh ngoài chỉ ngả tới ngang + cuộn nhẹ, không rủ thành váy
+            ra = r0 + h * vv * math.sin(tilt)
+            z = z0 + h * vv * math.cos(tilt)
             th = a0 + u * span * w
-            e = (u * 2) ** 2                             # 0 giữa cánh → 1 mép
-            curl = max(0.0, v - 0.72) / 0.28
-            r = ra + roll * h * curl ** 2 * (0.5 + 0.8 * e) - 0.025 * h * (1 - e) * math.sin(math.pi * v)  # gân giữa lõm
-            cup = 0.16 * h * e * math.sin(math.pi * min(1.0, v * 1.1))                                    # hai mép cánh vểnh lên: cánh khum như lòng chén
-            z = z + cup - roll * h * curl ** 2 * 0.5 - 0.1 * h * e * max(0.0, v - 0.6)                    # đầu cánh tròn, mép trên cuộn ra
+            e = (u * 2) ** 2
+            curl = max(0.0, vv - 0.72) / 0.28
+            r = ra + roll * h * curl ** 2 * (0.5 + 0.8 * e) - 0.025 * h * (1 - e) * math.sin(math.pi * vv)
+            r += wav * h * math.sin(u * 7.0 + ph * 6.28) * vv ** 2
+            cup = 0.16 * h * e * math.sin(math.pi * min(1.0, vv * 1.1))
+            z = z + cup - roll * h * curl ** 2 * 0.5 - 0.1 * h * e * max(0.0, vv - 0.6)
             return (r * math.cos(th), r * math.sin(th), z)
 
-        grid(nu, nv, petal, ph, t)
+        grid(nu, nv, petal, ph, 0.08 + 0.92 * t)
 
-    if sepal:  # đài hoa: 5 lá nhọn rủ xuống dưới bông
+    if sepal:  # đài hoa: 5 lá nhọn; nụ: dài, ôm sát búp
+        bud = openness < 0.3
         for i in range(5):
             a0 = i / 5 * TAU + 0.3
             def sep(u, v, a0=a0):
                 w = 0.2 * (1 - v) ** 0.9 + 0.01
                 th = a0 + u * w * 2
-                tilt = 1.2 + 0.9 * v
-                r = 0.06 + 0.3 * v * math.sin(tilt)
-                z = 0.06 + 0.3 * v * math.cos(tilt)
+                tilt = (0.35 + 0.5 * v) if bud else (1.2 + 0.9 * v)
+                L = 0.42 if bud else 0.3
+                r = 0.06 + L * v * math.sin(tilt)
+                z = 0.04 + L * v * math.cos(tilt)
                 return (r * math.cos(th), r * math.sin(th), z)
             grid(2, 2, sep, 0.0, -1.0)
+    return V, F, U0, U1
+
+
+def compound_leaf(seed=1, leaflets=5, length=1.0):
+    """Lá kép hoa hồng: cuống chung + `leaflets` lá chét bầu dục mũi nhọn, mép răng cưa, gấp theo gân giữa.
+    Gốc ở (0,0,0), mọc theo +X, rủ xuống. uv: x ngang lá chét, y dọc lá chét; uv1 = (pha, 0)."""
+    rnd = random.Random(seed)
+    V, F, U0, U1 = [], [], [], []
+    ph = rnd.random()
+
+    def leaflet(px, py, pz, ang, ln, wd, droop):
+        nu, nv = 3, 4
+        base = len(V)
+        ca, sa = math.cos(ang), math.sin(ang)
+        for j in range(nv + 1):
+            s = j / nv
+            # bầu dục mũi nhọn + răng cưa (đỉnh răng ở các hàng lẻ)
+            w = wd * math.sin(math.pi * min(1.0, s * 0.95 + 0.05) ** 0.8) * (1.12 if j % 2 else 0.92)
+            for k in range(nu + 1):
+                u = k / nu - 0.5
+                lx, ly = s * ln, u * w
+                lz = -abs(u) * w * 0.45 - droop * s * s * ln     # gấp theo gân giữa, rủ ở đầu
+                V.append((px + lx * ca - ly * sa, py + lx * sa + ly * ca, pz + lz))
+                U0.append((k / nu, s)); U1.append((ph, 0.0))
+        for j in range(nv):
+            for k in range(nu):
+                a = base + j * (nu + 1) + k
+                F.append((a, a + 1, a + nu + 2, a + nu + 1))
+
+    # cuống chung: dải mảnh hai mặt
+    L = 0.9 * length
+    for j in range(5):
+        s = j / 4
+        x, z = s * L, -0.12 * s * s * L
+        for k in (-1, 1):
+            V.append((x, k * 0.012, z)); U0.append((0.5, 0.0)); U1.append((ph, 0.0))
+    for j in range(4):
+        a = j * 2
+        F.append((a, a + 1, a + 3, a + 2))
+    pairs = (leaflets - 1) // 2
+    for p in range(pairs):
+        s = 0.3 + 0.5 * p / max(1, pairs)
+        x, z = s * L, -0.12 * s * s * L
+        for side in (-1, 1):
+            leaflet(x, 0, z, side * (0.95 + rnd.uniform(-.15, .15)) + 0.25 * side * p, (0.4 + 0.08 * p) * length,
+                    0.34 * length, 0.25)
+    leaflet(L, 0, -0.12 * L, rnd.uniform(-.15, .15), 0.52 * length, 0.4 * length, 0.3)    # lá chét đầu, lớn nhất
     return V, F, U0, U1

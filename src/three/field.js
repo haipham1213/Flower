@@ -123,17 +123,25 @@ export async function createField(canvas, {lowEnd = false} = {}) {
       #endif
       vec4 mv = viewMatrix * w; vPos = mv.xyz; vD = -mv.z; gl_Position = projectionMatrix * mv;
     }`;
+  // Cánh hồng: gốc cánh đậm, tâm và tầng trong tối (khe sâu giữa các cánh), mép và đầu cánh sáng hơn (cánh mỏng),
+  // gân mảnh dọc cánh, và xuyên sáng: khi nắng chiếu vào mặt sau của cánh ta đang nhìn, cánh phát sáng ấm.
   const petalFS = `
     uniform vec3 base, tip, uFog, uSunDir; uniform vec2 uFogR; varying vec2 vUv; varying float vLayer, vD; varying vec3 vPos, vCol; ${FOG}
     void main(){
-      float v = vUv.y;
-      vec3 c = mix(base, tip, smoothstep(0.05, 1.0, v)) * mix(0.55, 1.0, vLayer) * vCol;   // tầng trong và gốc cánh tối hơn
-      vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));
+      float v = vUv.y, e = abs(vUv.x * 2.0 - 1.0), layer = clamp(vLayer, 0.0, 1.0), thin = max(e, v);
+      vec3 c = mix(base, tip, smoothstep(0.0, 0.85, v));
+      c = mix(c, tip * 1.12 + 0.03, smoothstep(0.55, 1.0, thin) * 0.35);
+      c *= mix(0.5, 1.0, smoothstep(0.0, 0.6, layer));
+      c *= 1.0 - (1.0 - smoothstep(0.0, 0.25, v)) * 0.35;
+      c *= 1.0 - 0.07 * (0.5 + 0.5 * cos(vUv.x * 46.0)) * v;
+      c *= vCol;
+      vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos)));              // luôn hướng về camera
       vec3 L = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
-      float dif = 0.45 + 0.55 * abs(dot(n, L));
-      float back = pow(max(dot(normalize(-vPos), -L) * -1.0 + 1.0, 0.0) * 0.5, 2.0);       // nắng xuyên qua cánh khi ngược sáng
+      float ndl = dot(n, L);
+      float dif = 0.5 + 0.5 * max(ndl, 0.0);
+      float trans = max(-ndl, 0.0) * (0.4 + 0.6 * thin) * 0.6;
       float rim = pow(1.0 - abs(n.z), 3.0);
-      c = c * dif + tip * (rim * 0.35 + back * 0.25) * vec3(1.0, 0.75, 0.6) + vec3(0.08, 0.02, 0.03) * v;
+      c = c * dif + tip * vCol * trans * vec3(1.15, 0.85, 0.7) + tip * rim * 0.15;
       gl_FragColor = vec4(fogMix(c, vD), 1.0);
     }`;
   const petalMat = (instanced) => new THREE.ShaderMaterial({side: THREE.DoubleSide,
@@ -153,30 +161,65 @@ export async function createField(canvas, {lowEnd = false} = {}) {
       gl_FragColor = vec4(fogMix(c, vD), 1.0); }`,
   });
 
-  /* hoa gần: đầu hoa + thân (thân là gốc tại mặt đất, đầu đặt ở đỉnh thân) */
-  const NEAR = lowEnd ? 900 : 2200;
-  const headGeo = meshOf(fieldGltf, 'FieldRose_Petals').geometry;
-  const heads = new THREE.InstancedMesh(headGeo, petalMat(true), NEAR);
-  const stemGeo = stemGeometry();
-  const stems = new THREE.InstancedMesh(stemGeo, greenMat(true), NEAR);
-  // đài hoa xanh dưới mỗi bông (mô hình mới có lưới riêng FieldRose_Sepals; mô hình cũ không có thì bỏ qua)
-  const sepalSrc = meshOf(fieldGltf, 'FieldRose_Sepals');
-  const sepals = sepalSrc ? new THREE.InstancedMesh(sepalSrc.geometry, greenMat(true), NEAR) : null;
-  heads.frustumCulled = stems.frustumCulled = false;
-  if (sepals) sepals.frustumCulled = false;
+  // Lá kép: xanh đậm, gân giữa sáng, xuyên sáng vàng xanh khi ngược nắng
+  const leafMat = new THREE.ShaderMaterial({side: THREE.DoubleSide, uniforms: {...U, g: {value: col(PAL.stem)}},
+    vertexShader: `uniform float uTime; varying vec3 vPos; varying vec2 vUv; varying float vD; ${WIND}
+    void main(){ vUv = uv; vec4 w = modelMatrix * instanceMatrix * vec4(position, 1.0);
+      vec3 root = (modelMatrix * instanceMatrix * vec4(0.0, 0.0, 0.0, 1.0)).xyz; w.xz += wind(root, uTime) * w.y * w.y * 1.6;
+      vec4 mv = viewMatrix * w; vPos = mv.xyz; vD = -mv.z; gl_Position = projectionMatrix * mv; }`,
+    fragmentShader: `uniform vec3 g, uFog, uSunDir; uniform vec2 uFogR; varying vec3 vPos; varying vec2 vUv; varying float vD; ${FOG}
+    void main(){ vec3 n = normalize(cross(dFdx(vPos), dFdy(vPos))); float ndl = dot(n, normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz));
+      float rib = 1.0 - smoothstep(0.0, 0.12, abs(vUv.x - 0.5));
+      vec3 c = g * (1.15 + 0.25 * rib) * (0.55 + 0.45 * max(ndl, 0.0)) + vec3(0.3, 0.35, 0.05) * max(-ndl, 0.0) * 0.45;
+      gl_FragColor = vec4(fogMix(c, vD), 1.0); }`,
+  });
+
+  /* hoa gần: 4 dáng (nụ, hé, nở, nở bung) trộn ngẫu nhiên; mỗi dáng một InstancedMesh.
+     Thân + lá + đài dùng chung chỉ số với đầu hoa để khi hạ chất lượng bớt đúng từng cây. */
+  const NEAR = lowEnd ? 900 : 2000;
+  const KINDS = [['FieldRose_Bud', 0.16, 0.8, 'FieldRose_BudSepals'], ['FieldRose_Half', 0.26, 0.92, 'FieldRose_Sepals'],
+    ['FieldRose_Petals', 0.38, 1, 'FieldRose_Sepals'], ['FieldRose_Full', 0.2, 1.04, 'FieldRose_Sepals']]
+    .map(([name, p, k, sep]) => ({src: meshOf(fieldGltf, name), p, k, sep: meshOf(fieldGltf, sep), list: []}))
+    .filter(v => v.src);   // mô hình cũ chỉ có FieldRose_Petals: vẫn chạy với một dáng
+  const ptot = KINDS.reduce((a, v) => a + v.p, 0);
+  const stems = new THREE.InstancedMesh(stemGeometry(), greenMat(true), NEAR);
+  const leafSrc = meshOf(fieldGltf, 'FieldRose_Leaves');
+  const leaves = leafSrc ? new THREE.InstancedMesh(leafSrc.geometry, leafMat, NEAR) : null;
   const tints = [[1, 1, 1], [1.08, .9, .95], [.85, .8, .85], [1.25, 1.05, 1.15], [1.15, 1.25, 1.3]];
   const q = new THREE.Quaternion(), e = new THREE.Euler(), tmp = new THREE.Color();
   for (let i = 0; i < NEAR; i++) {
     const z = 2.6 - 16 * Math.pow(R(), 1.2), x = inField(z) * 0.95;
-    const h = 0.55 + R() * 0.45, s = 0.085 + R() * 0.035;
+    let r = R() * ptot, kind = KINDS[0];
+    for (const v of KINDS) { if ((r -= v.p) <= 0) { kind = v; break; } }
+    const h = (0.55 + R() * 0.45) * (kind === KINDS[0] && KINDS.length > 1 ? 1.06 : 1), s = (0.085 + R() * 0.035) * kind.k;
     dm.position.set(x, 0, z); dm.rotation.set((R() - .5) * .12, R() * 6.28, (R() - .5) * .12); dm.scale.set(1, h, 1); dm.updateMatrix(); stems.setMatrixAt(i, dm.matrix);
-    // đầu hoa hơi nghiêng về phía mặt trời / camera
-    e.set(0.55 + (R() - .5) * 0.6, (R() - .5) * 0.8, (R() - .5) * 0.5, 'YXZ'); q.setFromEuler(e);
-    dm.position.set(x, h, z); dm.quaternion.copy(q); dm.scale.setScalar(s); dm.updateMatrix(); heads.setMatrixAt(i, dm.matrix); sepals?.setMatrixAt(i, dm.matrix);
+    if (leaves) { dm.position.set(x, h - 0.012, z); dm.rotation.set((R() - .5) * .2, R() * 6.28, (R() - .5) * .2); dm.scale.setScalar(s * 1.05); dm.updateMatrix(); leaves.setMatrixAt(i, dm.matrix); }
+    // đầu hoa ngửa về phía người xem; nụ đứng thẳng hơn
+    e.set((kind.k < 0.85 ? 0.2 : 0.55) + (R() - .5) * 0.6, (R() - .5) * 0.8, (R() - .5) * 0.5, 'YXZ'); q.setFromEuler(e);
+    dm.position.set(x, h, z); dm.quaternion.copy(q); dm.scale.setScalar(s); dm.updateMatrix();
     const t = tints[R() < 0.78 ? (R() < 0.6 ? 0 : 1) : (R() < 0.5 ? 2 : (R() < 0.7 ? 3 : 4))];
-    heads.setColorAt(i, tmp.setRGB(...t));
+    kind.list.push({i, m: dm.matrix.clone(), c: t});
   }
-  scene.add(stems, heads); if (sepals) scene.add(sepals);
+  stems.frustumCulled = false; scene.add(stems);
+  if (leaves) { leaves.frustumCulled = false; scene.add(leaves); }
+  const roseParts = []; // [{mesh, idx: chỉ số toàn cục của từng instance}]
+  const sepalGroups = new Map();
+  for (const v of KINDS) {
+    const heads = new THREE.InstancedMesh(v.src.geometry, petalMat(true), v.list.length);
+    v.list.forEach((it, j) => { heads.setMatrixAt(j, it.m); heads.setColorAt(j, tmp.setRGB(...it.c)); });
+    heads.frustumCulled = false; scene.add(heads); roseParts.push({mesh: heads, idx: v.list.map(it => it.i)});
+    if (v.sep) { const g = sepalGroups.get(v.sep) || []; g.push(...v.list); sepalGroups.set(v.sep, g); }
+  }
+  for (const [src, list] of sepalGroups) {   // đài: một InstancedMesh cho mỗi kiểu đài
+    list.sort((a, b) => a.i - b.i);
+    const m = new THREE.InstancedMesh(src.geometry, greenMat(true), list.length);
+    list.forEach((it, j) => m.setMatrixAt(j, it.m));
+    m.frustumCulled = false; scene.add(m); roseParts.push({mesh: m, idx: list.map(it => it.i)});
+  }
+  const thinRoses = keep => { // giữ lại các cây có chỉ số < keep (danh sách đã theo thứ tự chỉ số)
+    stems.count = keep; if (leaves) leaves.count = keep;
+    for (const p of roseParts) p.mesh.count = p.idx.filter(i => i < keep).length;
+  };
 
   /* hoa xa: điểm vẽ hình bông hồng */
   const FAR = lowEnd ? 5000 : 12000;
@@ -202,7 +245,7 @@ export async function createField(canvas, {lowEnd = false} = {}) {
   const hero = heroGltf.scene;
   hero.traverse(o => { if (o.isMesh) { o.material = o.name.includes('Petal') || o.parent?.name?.includes('Petal') ? petalMat(false) : greenMat(false); o.frustumCulled = false; } });
   hero.scale.setScalar(0.19);           // bông chính cao hơn hoa xung quanh, nằm góc phải trên, không bị chữ tiêu đề che
-  hero.position.set(0.8, 0.0, 0.7);
+  hero.position.set(0.62, 0.0, 0.62);
   hero.rotation.set(0.5, -0.35, 0);    // cả cành ngả về phía người xem: thấy mặt hoa, không chỉ thấy đài
   scene.add(hero);
   const heroHead = hero.getObjectByName('Head'), headBase = heroHead?.quaternion.clone(), _hp = new THREE.Vector3(0.62, 0.7, 0.55);
@@ -277,7 +320,7 @@ export async function createField(canvas, {lowEnd = false} = {}) {
   }
   function degrade(fps) {
     level++;
-    if (level === 2) { dprMax = 1; heads.count = stems.count = Math.floor(NEAR / 2); if (sepals) sepals.count = heads.count; grass.count = Math.floor(GRASS / 2); }
+    if (level === 2) { dprMax = 1; thinRoses(Math.floor(NEAR / 2)); grass.count = Math.floor(GRASS / 2); }
     resize();
     console.info(`[cánh đồng] ${fps.toFixed(1)} fps → bậc ${level}`);
     if (level >= 3) { stop(); onLevel?.('static'); return; }

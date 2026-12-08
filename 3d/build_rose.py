@@ -1,8 +1,9 @@
 """
 build_rose.py — xuất hai mô hình hoa hồng cho trang chủ + ảnh xem trước.
 
-  rose_hero.glb  : bông hồng chi tiết (34 cánh, đài, thân cong, 3 lá) — bông lớn ở giữa cảnh
-  rose_field.glb : hồng vườn nhẹ cho cánh đồng (17 cánh, ~650 tam giác) + đài hoa tách riêng — nhân bản hàng nghìn lần trên cánh đồng
+  rose_hero.glb  : bông hồng vườn chi tiết (lưới dày, cánh không đều, tâm xoắn), thân cong, 3 lá kép
+  rose_field.glb : 4 dáng hồng vườn nhẹ cho cánh đồng (nụ ~400, hé ~600, nở ~750, nở bung ~850 tam giác),
+                   đài (thường + nụ) và cụm 2 lá kép răng cưa, cùng hệ toạ độ đầu hoa — nhân bản hàng nghìn lần trên cánh đồng
 
 Chạy:  python3 3d/build_rose.py [thư_mục_ra] [nhanh]
 Trục: Blender Z lên → glTF Y lên. Đầu hoa cao ~1 đơn vị, gốc đầu hoa ở (0,0,0) với rose_field.
@@ -21,14 +22,21 @@ bpy.ops.wm.read_factory_settings(use_empty=True)
 red = petal_material('Petal', '#2e0209', '#8a0a20', '#c0172f', sss=0.2)
 green = solid_material('Green', '#2f5a2a', 0.55)
 
+def split(mesh, keep):  # tách theo uv1.y: cánh (≥ 0) / đài (= −1)
+    gV, gF, gU0, gU1 = mesh
+    faces = [f for f in gF if keep(gU1[f[0]][1])]
+    idx = sorted({i for f in faces for i in f}); remap = {o: n for n, o in enumerate(idx)}
+    return [gV[i] for i in idx], [tuple(remap[i] for i in f) for f in faces], [gU0[i] for i in idx], [gU1[i] for i in idx]
+
 # ---------------- bông chính
 hero = bpy.data.objects.new('HeroRose', None); bpy.context.collection.objects.link(hero)
 HEAD_Z = 5.2
 head = bpy.data.objects.new('Head', None); bpy.context.collection.objects.link(head)
 head.parent = hero; head.location = (0, 0, HEAD_Z)
 head.rotation_euler = (math.radians(14), 0, 0)
-make_obj('Rose_Petals', *rose_head(34, 16, 14, 1.0, seed=11, openness=1.05), mat=red, parent=head)
-make_obj('Rose_Sepals', *sepals(5, 1.0, seed=4), mat=green, parent=head)
+hero_mesh = garden_rose(30, 1.1, seed=11, nu_range=(6, 13), nv_range=(6, 10), openness=0.6, center=9)  # nhìn gần: nhiều cánh hơn, dáng chén
+make_obj('Rose_Petals', *split(hero_mesh, lambda l: l >= 0), mat=red, parent=head)
+make_obj('Rose_Sepals', *split(hero_mesh, lambda l: l < 0), mat=green, parent=head)
 stem_pts = [Vector((0, 0, 0)), Vector((0.12, 0.05, 1.6)), Vector((-0.08, 0.0, 3.2)), Vector((0.02, -0.06, 4.4)), Vector((0, -0.04, HEAD_Z + 0.06))]
 from rose_lib import tube as _tube
 pts = []
@@ -37,11 +45,11 @@ for i in range(len(stem_pts) - 1):
         pts.append(stem_pts[i].lerp(stem_pts[i + 1], s / 8))
 pts.append(stem_pts[-1])
 stem = _tube(pts, [0.075 - 0.02 * i / len(pts) for i in range(len(pts))], 10)
-leaves = []
-for (z, ang, ln, sd) in [(2.1, 0.4, 1.25, 1), (3.0, 2.9, 1.1, 2), (3.9, 4.6, 0.95, 3)]:
-    m = Matrix.Translation((0.02, 0, z)) @ Matrix.Rotation(ang, 4, 'Z') @ Matrix.Rotation(math.radians(-28), 4, 'Y')
-    leaves.append((leaf(ln, 0.48 * ln, seed=sd), m))
-lv = merge(*[l for l, _ in leaves], transforms=[(lambda p, m=m: m @ p) for _, m in leaves])
+hl = []
+for (z, ang, ln, sd) in [(2.1, 0.4, 2.2, 1), (3.0, 2.9, 2.0, 2), (3.9, 4.6, 1.8, 3)]:
+    m = Matrix.Translation((0.02, 0, z)) @ Matrix.Rotation(ang, 4, 'Z') @ Matrix.Rotation(math.radians(-20), 4, 'Y')
+    hl.append((compound_leaf(sd, 5, ln), m))
+lv = merge(*[l for l, _ in hl], transforms=[(lambda p, m=m: m @ p) for _, m in hl])
 make_obj('Rose_Stem', *stem, mat=green, parent=hero)
 make_obj('Rose_Leaves', *lv, mat=green, parent=hero)
 
@@ -49,13 +57,15 @@ make_obj('Rose_Leaves', *lv, mat=green, parent=hero)
 field = bpy.data.objects.new('FieldRose', None); bpy.context.collection.objects.link(field)
 field.location = (6, 0, 0)
 # hồng vườn: nở rộng, nhìn từ trên thấy vòng xoắn (dáng chén cao cũ nhìn xa giống tulip)
-gV, gF, gU0, gU1 = garden_rose(17, 1.0, seed=5, sepal=True)
-def part(keep):  # tách cánh (uv1.y ≥ 0) và đài (uv1.y = −1) thành hai lưới
-    idx = sorted({i for f in gF for i in f if keep(gU1[f[0]][1])}); remap = {o: n for n, o in enumerate(idx)}
-    return [gV[i] for i in idx], [tuple(remap[i] for i in f) for f in gF if keep(gU1[f[0]][1])], [gU0[i] for i in idx], [gU1[i] for i in idx]
-make_obj('FieldRose_Petals', *part(lambda l: l >= 0), mat=red, parent=field)
-# đài hoa tách riêng: code cũ chỉ lấy FieldRose_Petals nên không bị ảnh hưởng; field.js vẽ thêm phần này màu xanh
-make_obj('FieldRose_Sepals', *part(lambda l: l < 0), mat=green, parent=field)
+# 4 dáng hoa cho cánh đồng. FieldRose_Petals giữ tên cũ (dáng nở) để code cũ vẫn dùng được.
+for name, stage, sd in [('FieldRose_Bud', 'bud', 3), ('FieldRose_Half', 'half', 4), ('FieldRose_Petals', 'open', 5), ('FieldRose_Full', 'full', 6)]:
+    make_obj(name, *split(garden_rose(seed=sd, stage=stage), lambda l: l >= 0), mat=red, parent=field)
+# đài (lấy từ dáng nở; nụ có đài dài riêng) và cụm 2 lá kép quanh bông, cùng hệ toạ độ đầu hoa
+make_obj('FieldRose_Sepals', *split(garden_rose(seed=5, stage='open'), lambda l: l < 0), mat=green, parent=field)
+make_obj('FieldRose_BudSepals', *split(garden_rose(seed=3, stage='bud'), lambda l: l < 0), mat=green, parent=field)
+leaves = [(compound_leaf(11 + k, 5, 1.05), Matrix.Translation((0, 0, -0.06)) @ Matrix.Rotation(ang, 4, 'Z') @ Matrix.Rotation(0.35, 4, 'Y'))
+          for k, ang in enumerate((0.7, 3.4))]
+make_obj('FieldRose_Leaves', *merge(*[l for l, _ in leaves], transforms=[(lambda p, m=m: m @ p) for _, m in leaves]), mat=green, parent=field)
 
 def export(root, path):
     bpy.ops.object.select_all(action='DESELECT')
