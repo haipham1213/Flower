@@ -2,7 +2,7 @@
 build_rose.py — xuất hai mô hình hoa hồng cho trang chủ + ảnh xem trước.
 
   rose_hero.glb  : bông hồng chi tiết (34 cánh, đài, thân cong, 3 lá) — bông lớn ở giữa cảnh
-  rose_field.glb : đầu hoa nhẹ (11 cánh, lưới thưa ~440 tam giác) — nhân bản hàng nghìn lần trên cánh đồng
+  rose_field.glb : hồng vườn nhẹ cho cánh đồng (17 cánh, ~650 tam giác) + đài hoa tách riêng — nhân bản hàng nghìn lần trên cánh đồng
 
 Chạy:  python3 3d/build_rose.py [thư_mục_ra] [nhanh]
 Trục: Blender Z lên → glTF Y lên. Đầu hoa cao ~1 đơn vị, gốc đầu hoa ở (0,0,0) với rose_field.
@@ -48,7 +48,14 @@ make_obj('Rose_Leaves', *lv, mat=green, parent=hero)
 # ---------------- đầu hoa nhẹ cho cánh đồng (bản riêng, không thuộc bông chính)
 field = bpy.data.objects.new('FieldRose', None); bpy.context.collection.objects.link(field)
 field.location = (6, 0, 0)
-make_obj('FieldRose_Petals', *rose_head(11, 5, 4, 1.0, seed=21, openness=1.0), mat=red, parent=field)
+# hồng vườn: nở rộng, nhìn từ trên thấy vòng xoắn (dáng chén cao cũ nhìn xa giống tulip)
+gV, gF, gU0, gU1 = garden_rose(17, 1.0, seed=5, sepal=True)
+def part(keep):  # tách cánh (uv1.y ≥ 0) và đài (uv1.y = −1) thành hai lưới
+    idx = sorted({i for f in gF for i in f if keep(gU1[f[0]][1])}); remap = {o: n for n, o in enumerate(idx)}
+    return [gV[i] for i in idx], [tuple(remap[i] for i in f) for f in gF if keep(gU1[f[0]][1])], [gU0[i] for i in idx], [gU1[i] for i in idx]
+make_obj('FieldRose_Petals', *part(lambda l: l >= 0), mat=red, parent=field)
+# đài hoa tách riêng: code cũ chỉ lấy FieldRose_Petals nên không bị ảnh hưởng; field.js vẽ thêm phần này màu xanh
+make_obj('FieldRose_Sepals', *part(lambda l: l < 0), mat=green, parent=field)
 
 def export(root, path):
     bpy.ops.object.select_all(action='DESELECT')

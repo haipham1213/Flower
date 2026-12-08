@@ -202,3 +202,76 @@ def solid_material(name, col, rough=0.6, sss=0.0, metal=0.0):
     if sss and "Subsurface Weight" in b.inputs:
         b.inputs["Subsurface Weight"].default_value = sss
     return m
+
+
+def garden_rose(n_petals=17, scale=1.0, seed=1, nu_range=(3, 7), nv_range=(3, 5), openness=1.0, sepal=True):
+    """Hồng vườn cho cánh đồng: bông nở rộng hơn cao, nhìn từ trên thấy vòng xoắn.
+
+    Khác rose_head (dáng chén cao, dễ nhìn ra tulip từ xa):
+      - cánh ngoài mở gần nằm ngang, cánh giữa khum thành chén nông, 3–4 cánh trong cùng quấn thành nụ xoắn
+      - mép cánh tròn (nửa elip) và cuộn ra ngoài ở 25 % trên cùng, không gợn sóng → viền không răng cưa
+      - lưới thay đổi theo cánh: cánh trong nhỏ dùng lưới thưa, cánh ngoài rộng dùng lưới dày hơn,
+        nên tổng vẫn ~600 tam giác mà viền ngoài (thứ nhìn thấy từ xa) vẫn tròn
+      - đài hoa 5 lá xanh nhọn dưới đáy (uv1.y = −1: shader tô xanh)
+    Trả về (V, F, U0, U1); trục +Z, đáy bông ở z = 0, bông rộng ~1,1 × scale.
+    """
+    rnd = random.Random(seed)
+    V, F, U0, U1 = [], [], [], []
+
+    def grid(nu, nv, fn, ph, layer):
+        base = len(V)
+        for j in range(nv + 1):
+            v = 1 - (1 - j / nv) ** 1.5                 # hàng lưới dày dần về đầu cánh → đầu cánh tròn
+            for k in range(nu + 1):
+                u = k / nu
+                V.append(tuple(c * scale for c in fn(u - 0.5, v)))
+                U0.append((u, v)); U1.append((ph, layer))
+        for j in range(nv):
+            for k in range(nu):
+                a = base + j * (nu + 1) + k
+                F.append((a, a + 1, a + nu + 2, a + nu + 1))
+
+    for i in range(n_petals):
+        t = i / (n_petals - 1)                         # 0 nụ giữa → 1 cánh ngoài cùng
+        a0 = i * GOLD + rnd.uniform(-.1, .1)
+        h = (0.3 + 0.32 * t ** 0.7) * rnd.uniform(.93, 1.07)        # chiều dài cánh
+        span = (1.9 - 0.5 * t + 0.9 * t ** 2) * rnd.uniform(.9, 1.1)  # góc ôm quanh trục
+        r0 = 0.015 + 0.2 * t ** 1.15
+        z0 = 0.06 + 0.06 * (1 - t)                      # nụ giữa nhô cao hơn
+        tilt0 = (-0.15 + 1.05 * t ** 2.2) * openness    # tầng giữa đứng thành chén, chỉ tầng ngoài mở rộng
+        flare = (0.25 + 0.5 * t ** 2) * openness
+        roll = 0.08 + 0.22 * t ** 1.5
+        ph = rnd.random()
+        nu = round(nu_range[0] + (nu_range[1] - nu_range[0]) * t)
+        nv = round(nv_range[0] + (nv_range[1] - nv_range[0]) * t)
+
+        def petal(u, v, h=h, span=span, r0=r0, z0=z0, tilt0=tilt0, flare=flare, roll=roll, a0=a0):
+            # dáng cánh: gốc hẹp, rộng nhất ở ~60 %, đầu tròn
+            w = 0.3 + 0.7 * math.sin(math.pi * 0.5 * min(1.0, v / 0.6)) ** 0.8
+            if v > 0.6:
+                w *= math.sqrt(max(0.0, 1 - ((v - 0.6) / 0.42) ** 2)) * 0.85 + 0.15
+            tilt = tilt0 + flare * v * v
+            ra = r0 + h * v * math.sin(tilt)
+            z = z0 + h * v * math.cos(tilt)
+            th = a0 + u * span * w
+            e = (u * 2) ** 2                             # 0 giữa cánh → 1 mép
+            curl = max(0.0, v - 0.72) / 0.28
+            r = ra + roll * h * curl ** 2 * (0.5 + 0.8 * e) - 0.025 * h * (1 - e) * math.sin(math.pi * v)  # gân giữa lõm
+            cup = 0.16 * h * e * math.sin(math.pi * min(1.0, v * 1.1))                                    # hai mép cánh vểnh lên: cánh khum như lòng chén
+            z = z + cup - roll * h * curl ** 2 * 0.5 - 0.1 * h * e * max(0.0, v - 0.6)                    # đầu cánh tròn, mép trên cuộn ra
+            return (r * math.cos(th), r * math.sin(th), z)
+
+        grid(nu, nv, petal, ph, t)
+
+    if sepal:  # đài hoa: 5 lá nhọn rủ xuống dưới bông
+        for i in range(5):
+            a0 = i / 5 * TAU + 0.3
+            def sep(u, v, a0=a0):
+                w = 0.2 * (1 - v) ** 0.9 + 0.01
+                th = a0 + u * w * 2
+                tilt = 1.2 + 0.9 * v
+                r = 0.06 + 0.3 * v * math.sin(tilt)
+                z = 0.06 + 0.3 * v * math.cos(tilt)
+                return (r * math.cos(th), r * math.sin(th), z)
+            grid(2, 2, sep, 0.0, -1.0)
+    return V, F, U0, U1
