@@ -159,7 +159,11 @@ export async function createField(canvas, {lowEnd = false} = {}) {
   const heads = new THREE.InstancedMesh(headGeo, petalMat(true), NEAR);
   const stemGeo = stemGeometry();
   const stems = new THREE.InstancedMesh(stemGeo, greenMat(true), NEAR);
+  // đài hoa xanh dưới mỗi bông (mô hình mới có lưới riêng FieldRose_Sepals; mô hình cũ không có thì bỏ qua)
+  const sepalSrc = meshOf(fieldGltf, 'FieldRose_Sepals');
+  const sepals = sepalSrc ? new THREE.InstancedMesh(sepalSrc.geometry, greenMat(true), NEAR) : null;
   heads.frustumCulled = stems.frustumCulled = false;
+  if (sepals) sepals.frustumCulled = false;
   const tints = [[1, 1, 1], [1.08, .9, .95], [.85, .8, .85], [1.25, 1.05, 1.15], [1.15, 1.25, 1.3]];
   const q = new THREE.Quaternion(), e = new THREE.Euler(), tmp = new THREE.Color();
   for (let i = 0; i < NEAR; i++) {
@@ -168,11 +172,11 @@ export async function createField(canvas, {lowEnd = false} = {}) {
     dm.position.set(x, 0, z); dm.rotation.set((R() - .5) * .12, R() * 6.28, (R() - .5) * .12); dm.scale.set(1, h, 1); dm.updateMatrix(); stems.setMatrixAt(i, dm.matrix);
     // đầu hoa hơi nghiêng về phía mặt trời / camera
     e.set(0.55 + (R() - .5) * 0.6, (R() - .5) * 0.8, (R() - .5) * 0.5, 'YXZ'); q.setFromEuler(e);
-    dm.position.set(x, h, z); dm.quaternion.copy(q); dm.scale.setScalar(s); dm.updateMatrix(); heads.setMatrixAt(i, dm.matrix);
+    dm.position.set(x, h, z); dm.quaternion.copy(q); dm.scale.setScalar(s); dm.updateMatrix(); heads.setMatrixAt(i, dm.matrix); sepals?.setMatrixAt(i, dm.matrix);
     const t = tints[R() < 0.78 ? (R() < 0.6 ? 0 : 1) : (R() < 0.5 ? 2 : (R() < 0.7 ? 3 : 4))];
     heads.setColorAt(i, tmp.setRGB(...t));
   }
-  scene.add(stems, heads);
+  scene.add(stems, heads); if (sepals) scene.add(sepals);
 
   /* hoa xa: điểm vẽ hình bông hồng */
   const FAR = lowEnd ? 5000 : 12000;
@@ -273,7 +277,7 @@ export async function createField(canvas, {lowEnd = false} = {}) {
   }
   function degrade(fps) {
     level++;
-    if (level === 2) { dprMax = 1; heads.count = stems.count = Math.floor(NEAR / 2); grass.count = Math.floor(GRASS / 2); }
+    if (level === 2) { dprMax = 1; heads.count = stems.count = Math.floor(NEAR / 2); if (sepals) sepals.count = heads.count; grass.count = Math.floor(GRASS / 2); }
     resize();
     console.info(`[cánh đồng] ${fps.toFixed(1)} fps → bậc ${level}`);
     if (level >= 3) { stop(); onLevel?.('static'); return; }
