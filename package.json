@@ -1,0 +1,22 @@
+{
+  "name": "moc-hong-flower-shop",
+  "private": true,
+  "type": "module",
+  "description": "Mộc Hồng – website tiệm hoa: trang chủ cánh đồng hoa hồng 3D, danh mục, giỏ hàng, đặt hàng (Vite + Three.js)",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "models": "blender -b -P 3d/build_rose.py -- 3d/build && npm run pack",
+    "products": "blender -b -P 3d/bouquets.py -- 3d/build/products && node 3d/webp.mjs",
+    "pack": "gltfpack -i 3d/build/rose_hero.glb -o public/models/rose_hero.glb -cc -kn -kv -noq && gltfpack -i 3d/build/rose_field.glb -o public/models/rose_field.glb -cc -kn -kv -noq"
+  },
+  "dependencies": {
+    "three": "0.170.0"
+  },
+  "devDependencies": {
+    "gltfpack": "0.22.0",
+    "sharp": "0.33.5",
+    "vite": "6.0.3"
+  }
+}
